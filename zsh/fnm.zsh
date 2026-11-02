@@ -1,33 +1,23 @@
 # Fast Node Manager
 FNM_PATH="~/.fnm/bin"
 
-if [ -n "$(which fnm)" ]; then
-  eval "$(fnm env)" &>/dev/null
-else
-  mkdir -p ~/.fnm/bin
-  curl -fsSL https://fnm.vercel.app/install | bash -s -- --skip-shell
-  fnm --fnm-dir ~/.fnm
+# zsh `which` prints "fnm not found" on a miss, so a non-empty check is always true.
+if command -v fnm >/dev/null 2>&1; then
+  eval "$(fnm env)"
 
-  # setup default node version
-  fnm install 25.2.1
-  fnm alias 25.2.1 default
+  # Choose correct node on init
+  fnm use --install-if-missing 2>/dev/null || fnm use --install-if-missing default >/dev/null 2>&1
 
-  # Setup hook
-  eval "$(fnm env)" &>/dev/null
+  # Choose correct node on CD. --install-if-missing is a `fnm use` flag, not `fnm env`.
+  eval "$(fnm env --use-on-cd)"
+
+  # Used by apps like VIM/NVIM
+  DEFAULT_FNM_MULTISHELL_PATH=$(
+    fnm use default >/dev/null 2>&1
+    fnm env | grep FNM_MULTISHELL_PATH | cut -d'"' -f2
+  )
+  DEFAULT_NPX="$DEFAULT_FNM_MULTISHELL_PATH/bin/npx"
 fi
-
-# Choose correct node on init
-fnm use --install-if-missing 2>/dev/null || fnm use --install-if-missing default &>/dev/null
-
-# Choose correct node on CD
-eval "$(fnm env --install-if-missing --use-on-cd &>/dev/null)"
-
-# Used by apps like VIM/NVIM
-DEFAULT_FNM_MULTISHELL_PATH=$(
-  fnm use default &>/dev/null
-  fnm env | grep FNM_MULTISHELL_PATH | cut -d'"' -f2
-)
-DEFAULT_NPX="$DEFAULT_FNM_MULTISHELL_PATH/bin/npx"
 
 # Setup Cline
 function cline {

@@ -2,6 +2,10 @@ local g = vim.g
 local opt = vim.opt -- autocmds
 local autocmd = vim.api.nvim_create_autocmd
 
+-- exports.zsh pins ARCHFLAGS to x86_64 for old native gems. tree-sitter
+-- forwards that to cc, so parsers come out Intel-only and arm64 nvim cannot load them.
+vim.env.ARCHFLAGS = nil
+
 vim.g.base46_cache = vim.fn.stdpath "data" .. "/nvchad/base46/"
 
 vim.g.mapleader = ","

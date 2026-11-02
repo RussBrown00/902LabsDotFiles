@@ -1,3 +1,9 @@
+# Login shells get Homebrew from ~/.zprofile. Interactive shells that skip
+# zprofile reach these hooks first, before ~/.zshrc prepends ~/.local/bin.
+if [[ -x /opt/homebrew/bin/brew && ":$PATH:" != *":/opt/homebrew/bin:"* ]]; then
+  eval "$(/opt/homebrew/bin/brew shellenv)"
+fi
+
 source ~/.zsh/zoxide.zsh
 
 source ~/.zsh/colors.zsh
@@ -22,4 +28,6 @@ source ~/.zsh/zsh_hooks.zsh
 test -e "${HOME}/.iterm2_shell_integration.zsh" && source "${HOME}/.iterm2_shell_integration.zsh"
 
 # Run direnv hook
-eval "$(direnv hook zsh)"
+if command -v direnv >/dev/null 2>&1; then
+  eval "$(direnv hook zsh)"
+fi
