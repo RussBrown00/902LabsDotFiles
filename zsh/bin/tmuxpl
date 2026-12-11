@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+#
+# tmuxpl — tmux project loader and fzf picker for tmux sessions.
+#
+# Usage:
+#   tmuxpl [<query>]
+#
+#   <query>    Optional initial fzf query to pre-filter the session list.
+#   -h, --help Show this help.
+#
+# Behavior:
+#   Lists running tmux sessions in an fzf picker (name · window count · last
+#   attached). Picking one switches to it (when run inside tmux) or attaches to
+#   it (when run outside tmux). ESC cancels with no change.
+#
+#   A final "load from config…" entry opens a second picker of ~/.tmuxp configs
+#   whose declared session_name has no running session, and loads the chosen one
+#   via tmuxp. When no sessions are running at all, this loader opens directly.
+set -euo pipefail
+
+readonly TMUXP_DIR="${HOME}/.tmuxp"
+readonly US=$'\x1f'
+
+usage() {
+  sed -n '3,18p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+query=""
+case "${1:-}" in
+  -h|--help) usage; exit 0 ;;
+  -*) echo "Error: unknown flag '$1'." >&2; usage >&2; exit 1 ;;
+  *)  query="${1:-}" ;;
+esac
+
+# The synthetic bottom entry that switches the picker into "load from config" mode.
+readonly LOAD_LABEL="load from config…"
+
+# Read the tmuxp `session_name:` for a config, falling back to the basename.
+config_session_name() {
+  local file="$1" name
+  name="$(sed -n 's/^session_name:[[:space:]]*//p' "$file" | head -1)"
+  name="${name%\"}"; name="${name#\"}"
+  name="${name%\'}"; name="${name#\'}"
+  [[ -n "$name" ]] && { printf '%s' "$name"; return; }
+  name="$(basename "$file")"
+  printf '%s' "${name%.*}"
+}
+
+# Load a tmuxp config, then switch/attach to the session it created.
+load_from_config() {
+  if [[ ! -d "$TMUXP_DIR" ]]; then
+    echo "No tmuxp config directory at $TMUXP_DIR." >&2
+    exit 1
+  fi
+
+  # Names of sessions that already exist, so their configs are hidden.
+  local running=""
+  running="$(tmux list-sessions -F '#{session_name}' 2>/dev/null || true)"
+
+  # rows: <config-path>\x1f<session-name>\x1f<visible>, only for configs with
+  # no live session. Two configs can declare the same session_name, so the
+  # visible column also shows the filename to keep rows distinguishable.
+  local rows=""
+  local f sname
+  for f in "$TMUXP_DIR"/*.yaml "$TMUXP_DIR"/*.yml "$TMUXP_DIR"/*.json; do
+    [[ -e "$f" ]] || continue
+    sname="$(config_session_name "$f")"
+    if printf '%s\n' "$running" | grep -Fxq -- "$sname"; then
+      continue
+    fi
+    rows+="${f}${US}${sname}${US}${sname} · $(basename "$f")"$'\n'
+  done
+
+  if [[ -z "$rows" ]]; then
+    echo "No loadable configs — every tmuxp config already has a running session." >&2
+    exit 0
+  fi
+
+  local picked
+  picked="$(
+    printf '%s' "$rows" \
+      | fzf --reverse --height=60% --no-multi \
+            --delimiter="$US" --with-nth=3 \
+            --prompt="config> " \
+            --header="ENTER load config · ESC cancel"
+  )" || { echo "Cancelled." >&2; exit 0; }
+
+  [[ -z "$picked" ]] && { echo "Cancelled." >&2; exit 0; }
+
+  local config_path target_name
+  config_path="${picked%%"$US"*}"
+  target_name="${picked#*"$US"}"        # drop path
+  target_name="${target_name%%"$US"*}"  # keep session-name field
+
+  if [[ -n "${TMUX:-}" ]]; then
+    tmuxp load -y -d "$config_path"
+    exec tmux switch-client -t "=$target_name"
+  else
+    exec tmuxp load -y "$config_path"
+  fi
+}
+
+if ! tmux has-session 2>/dev/null; then
+  echo "No tmux sessions are running." >&2
+  load_from_config
+fi
+
+# Session names can contain spaces (e.g. "work api", "docs site"), so we can't
+# split the picked row on whitespace. Each row fed to fzf is:
+#
+#   <name>\x1f<aligned display columns>
+#
+# The exact session name is a hidden first field before the US (0x1f) byte.
+# fzf renders only field 2 (--delimiter=US, --with-nth=2), so the byte and the
+# raw name are never shown, but the returned line still contains them, letting
+# us strip the hidden field back off to recover the exact name.
+#
+# Alignment must be computed across all rows on the visible text only, so the
+# whole list is run through `column` once to build the display block, then the
+# hidden "<name>\x1f" prefix is pasted back on line-for-line. tmux emits the
+# rows in a stable order, so the name list and the display block stay aligned.
+listing="$(
+  tmux list-sessions \
+    -F '#{session_name}'$'\t''#{session_name}'$'\t''#{session_windows} windows · #{?session_attached,attached,#{t:session_last_attached}}'
+)"
+
+names="$(printf '%s\n' "$listing" | cut -f1)"
+display="$(printf '%s\n' "$listing" | cut -f2- | column -t -s $'\t')"
+
+# Append a synthetic bottom row whose hidden name is LOAD_LABEL; picking it
+# drops into the tmuxp config loader instead of switching sessions.
+names+=$'\n'"$LOAD_LABEL"
+display+=$'\n'"$LOAD_LABEL"
+
+chosen="$(
+  paste -d "$US" <(printf '%s\n' "$names") <(printf '%s\n' "$display") \
+    | fzf --reverse --height=60% --no-multi \
+          --delimiter="$US" --with-nth=2 \
+          --query="$query" \
+          --prompt="session> " \
+          --header="ENTER switch/attach · ESC cancel"
+)" || { echo "Cancelled." >&2; exit 0; }
+
+[[ -z "$chosen" ]] && { echo "Cancelled." >&2; exit 0; }
+
+# Recover the exact session name from the hidden field before the US byte.
+session_name="${chosen%%"$US"*}"
+
+if [[ "$session_name" == "$LOAD_LABEL" ]]; then
+  load_from_config
+fi
+
+if [[ -n "${TMUX:-}" ]]; then
+  exec tmux switch-client -t "=$session_name"
+else
+  exec tmux attach-session -t "=$session_name"
+fi
