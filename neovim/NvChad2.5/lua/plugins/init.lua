@@ -210,11 +210,68 @@ return {
   {
     "mason-org/mason-lspconfig.nvim",
     opts = {
-      ensure_installed = { "jsonls" },
+      -- lspconfig server names (NOT mason package names)
+      ensure_installed = {
+        "html",
+        "cssls",
+        "css_variables_ls",
+        "emmet_language_server",
+        "eslint",
+        "jsonls",
+        "yamlls",
+        "tailwindcss",
+        "ts_ls",
+        "volar",
+        "pyright",
+        "pylsp",
+        "bashls",
+        "dockerls",
+        "docker_compose_language_service",
+        "terraformls",
+        "helm_ls",
+        "dotls",
+        "lua_ls",
+        "antlersls",
+        "marksman",
+        "sqls",
+        "gopls",
+      },
     },
     dependencies = {
       { "mason-org/mason.nvim", opts = {} },
       "neovim/nvim-lspconfig",
+    },
+  },
+  {
+    "WhoIsSethDaniel/mason-tool-installer.nvim",
+    opts = {
+      -- mason package names (tools, formatters, linters)
+      ensure_installed = {
+        "eslint_d",
+        "flake8",
+        "gospel",
+        "isort",
+        "black",
+        "pylint",
+        "autopep8",
+        "stylua",
+        "prettier",
+        "prettierd",
+        "shfmt",
+        "cspell",
+        "hlint",
+        "markdownlint",
+        "nginx-config-formatter",
+        "nginx-language-server",
+        "terraform",
+        "tree-sitter-cli",
+        "gitui",
+        "bash-debug-adapter",
+        "copilot-language-server",
+      },
+    },
+    dependencies = {
+      "williamboman/mason.nvim",
     },
   },
 
@@ -448,62 +505,9 @@ return {
   },
   {
     "williamboman/mason.nvim",
-    config = function()
-      require("mason").setup {
-        ensure_installed = {
-          -- web dev
-          "css-lsp",
-          "emmet-ls",
-          "eslint-lsp",
-          "eslint_d",
-          "flake8",
-          "gospel",
-          "html-lsp",
-          "isort",
-          "json-lsp",
-          "marksman",
-          "tailwindcss-language-server",
-          "typescript-language-server",
-          "vue-language-server",
-          "yaml-language-server",
-
-          -- python stuff
-          "autopep8",
-          "black",
-          "pylint",
-          "python-lsp-server",
-          "pyright",
-
-          -- style stuff
-          "stylua",
-          "prettier",
-          "prettierd",
-          "shfmt",
-
-          -- additional installables
-          "antlers-language-server",
-          "bash-debug-adapter",
-          "bash-language-server",
-          "copilot-language-server",
-          "cspell",
-          "cspell-lsp",
-          "css-variables-language-server",
-          "docker-compose-language-service",
-          "dockerfile-language-server",
-          "dot-language-server",
-          "gitui",
-          "helm-ls",
-          "hlint",
-          "lua-language-server",
-          "markdownlint",
-          "nginx-config-formatter",
-          "nginx-language-server",
-          "terraform",
-          "terraform-ls",
-          "tree-sitter-cli",
-        },
-      }
-    end,
+    -- NOTE: mason.nvim v2 has no ensure_installed option; servers are
+    -- ensured via mason-lspconfig.nvim and tools via mason-tool-installer.nvim
+    opts = {},
   },
   {
     "nvim-treesitter/nvim-treesitter",
