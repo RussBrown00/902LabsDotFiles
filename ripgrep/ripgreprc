@@ -1,5 +1,8 @@
 # Follow symbolic links
---follow
+--no-follow
+
+# Hide file-open errors like ENOENT
+--no-messages
 
 --max-columns=150
 --max-columns-preview
@@ -9,6 +12,7 @@
 
 # Search hidden files and directories
 --hidden
+--smart-case
 
 --glob=!.git/*
 --glob=!*/.git/*
