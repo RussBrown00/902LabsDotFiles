@@ -61,7 +61,9 @@ eval "$(pyenv init - --no-rehash zsh)"
 #
 
 # NODE RELATED
-export NODE_TLS_REJECT_UNAUTHORIZED=0
+# export NODE_TLS_REJECT_UNAUTHORIZED=0
+export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--disable-warning=Warning"
+export NODE_USE_SYSTEM_CA=1
 
-# RIPGREP 
+# RIPGREP
 export RIPGREP_CONFIG_PATH="$HOME/.ripgreprc"
