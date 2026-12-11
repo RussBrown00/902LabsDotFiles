@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+readonly TMUXP_DIR="${TMUXP_DIR:-$HOME/.tmuxp}"
+readonly NEW_LABEL="** new **"
+
+tmp=""
+trap '[[ -n "$tmp" ]] && rm -f -- "$tmp"' EXIT
+
+for cmd in tmux fzf tmuxp diff; do
+  command -v "$cmd" >/dev/null 2>&1 || { echo "Error: required command '$cmd' not found." >&2; exit 1; }
+done
+
+confirm() {
+  local ans=""
+  read -r -p "$1 [y/N] " ans || return 1
+  [[ "$ans" =~ ^[Yy]([Ee][Ss])?$ ]]
+}
+
+freeze_session() {
+  local out="" rc=0
+  # Redirect stdin so tmuxp never blocks or consumes confirmation input.
+  out="$(tmuxp freeze -y -q --force -f yaml -o "$2" -- "$1" </dev/null 2>&1)" || rc=$?
+  if (( rc != 0 )) || [[ ! -s "$2" ]]; then
+    if [[ -n "$out" ]]; then
+      printf '%s\n' "$out" >&2
+    fi
+    if [[ ! -s "$2" ]]; then
+      printf "Error: tmuxp freeze produced no output for '%s'\n" "$1" >&2
+    fi
+    return $(( rc != 0 ? rc : 1 ))
+  fi
+}
+
+sessions="$(tmux list-sessions -F '#{session_name}' 2>/dev/null || true)"
+[[ -n "$sessions" ]] || { echo "Error: no running tmux sessions." >&2; exit 1; }
+
+session="$(
+  printf '%s\n' "$sessions" \
+    | fzf --reverse --height=60% --no-multi --prompt="session> " --header="ENTER select session · ESC cancel"
+)" || exit $?
+[[ -n "$session" ]] || exit 130
+
+configs=("$NEW_LABEL")
+if [[ -d "$TMUXP_DIR" ]]; then
+  for f in "$TMUXP_DIR"/*.yaml; do
+    [[ -e "$f" ]] && configs+=("$(basename -- "$f")")
+  done
+fi
+
+choice="$(
+  printf '%s\n' "${configs[@]}" \
+    | fzf --reverse --height=60% --no-multi --prompt="config> " --header="ENTER select config · ESC cancel"
+)" || exit $?
+[[ -n "$choice" ]] || exit 130
+
+if [[ "$choice" == "$NEW_LABEL" ]]; then
+  slug="$(printf '%s' "$session" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//')"
+  name=""
+  read -r -p "Config name [${slug}]: " name || exit 1
+  name="${name:-$slug}"
+  name="${name%.yaml}"
+  [[ -n "$name" && "$name" != .* && "$name" != -* && "$name" != */* ]] || { echo "Error: invalid config name." >&2; exit 1; }
+
+  mkdir -p -- "$TMUXP_DIR"
+  target="${TMUXP_DIR}/${name}.yaml"
+  if [[ -e "$target" ]] && ! confirm "Overwrite ${target}?"; then
+    echo "Aborted." >&2
+    exit 1
+  fi
+
+  # Keep temp file in TMUXP_DIR so mv stays on the same filesystem.
+  tmp="$(mktemp "${TMUXP_DIR}/.save_tmux.XXXXXX")"
+  freeze_session "$session" "$tmp"
+  if [[ -e "$target" ]]; then
+    cp -- "$target" "${target}.bak"
+  fi
+  mv -- "$tmp" "$target"
+  printf '%s\n' "$target"
+  exit 0
+fi
+
+target="${TMUXP_DIR}/${choice}"
+[[ -f "$target" ]] || { echo "Error: config not found: $target" >&2; exit 1; }
+
+tmp="$(mktemp "${TMUXP_DIR}/.save_tmux.XXXXXX")"
+freeze_session "$session" "$tmp"
+
+diff_rc=0
+diff -u -- "$target" "$tmp" || diff_rc=$?
+(( diff_rc == 0 )) && { echo "no changes"; exit 0; }
+(( diff_rc > 1 )) && exit "$diff_rc"
+
+confirm "Apply changes to ${target}?" || { echo "Aborted." >&2; exit 1; }
+
+cp -- "$target" "${target}.bak"
+mv -- "$tmp" "$target"
+printf '%s\n' "$target"
