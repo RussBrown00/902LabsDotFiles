@@ -274,3 +274,35 @@ function salt {
 function kc {
   kubectl exec -it $@ -- /bin/bash
 }
+
+# Wrap bin/wt so default invocation cds the current shell; -p/--print prints only.
+function wt {
+  case "${1:-}" in
+  -l | --list | -d | --delete | -df | -fd | -h | --help)
+    command wt "$@"
+    return
+    ;;
+  esac
+
+  local arg skip_next=0
+  for arg in "$@"; do
+    if (( skip_next )); then
+      skip_next=0
+      continue
+    fi
+    case "$arg" in
+    --) break ;;
+    -n | --name) skip_next=1 ;;
+    -p | --print)
+      command wt "$@"
+      return
+      ;;
+    esac
+  done
+
+  local target
+  target="$(command wt "$@")" || return $?
+  if [[ -n "$target" ]]; then
+    builtin cd -- "$target"
+  fi
+}

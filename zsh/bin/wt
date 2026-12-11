@@ -2,14 +2,16 @@
 #
 # wt — git worktree switcher for the current repo/product.
 #
-# A process can't cd its parent shell, so this script only PRINTS paths on
-# stdout; callers cd into them, e.g. `cd "$(wt --name X)"`. UI, progress, and
-# errors go to stderr. Run `wt --help` for details.
+# The zsh wrapper in zsh/functions.zsh cds into the path printed by this script
+# by default; pass -p/--print (or run `command wt`) to print the path only.
+# UI, progress, and errors go to stderr. Run `wt --help` for details.
 #
 # Modes:
-#   wt                 fzf picker over this repo's worktrees → print chosen path
+#   wt                 fzf picker over this repo's worktrees → cd (or print with -p)
+#   wt <name>          open/create worktree for <name> → cd (or print with -p)
+#   wt main            cd back to the physical root of the main checkout
 #   wt --list          print "branch  path" table
-#   wt --name <name>   print the worktree for <name>, creating it if missing
+#   wt --delete [name] remove a worktree and its local branch (--force skips prompt)
 #
 set -euo pipefail
 
@@ -19,7 +21,7 @@ source "$SCRIPT_DIR/lib/worktree.sh"
 # usage — one-line synopsis. Goes to the given fd (stderr on error, stdout for --help).
 usage() {
   cat <<'EOF'
-Usage: wt [--list | --name <name> | --help]
+Usage: wt [[-p|--print] [<name>] | -l|--list | -d|--delete [name] [-f|--force] | -h|--help]
 EOF
 }
 
@@ -29,20 +31,30 @@ help_text() {
 wt — git worktree switcher for the current repo/product.
 
 USAGE:
-  wt                   Pick a worktree interactively with fzf; print its path.
+  wt                   Pick a worktree interactively with fzf and cd into it.
+  wt NAME              cd into the worktree matching NAME. If none exists,
+                       create branch NAME from origin/main and a worktree for it
+                       under <repo>/.worktrees/NAME, copying .env files across,
+                       then cd into it. Also accepts --name/-n.
+  wt main              Exit any worktree and cd back to the physical root of the
+                       main checkout for this repo.
+  wt -p, --print [NAME]
+                       Print the picked or named worktree path to stdout without
+                       changing directory.
   wt --list, -l        Print a "branch  path" table of this repo's worktrees.
-  wt --name, -n NAME   Print the path of the worktree matching NAME. If none
-                       exists, create branch NAME from origin/main and a worktree
-                       for it under <repo>/.worktrees/NAME, copying .env files
-                       across, then print the new path.
+  wt --delete, -d [NAME] [--force, -f]
+                       Remove the worktree matching NAME (or pick interactively
+                       with fzf) and delete its local branch. Prompts for
+                       confirmation unless --force (-f, or combined -df/-fd) is
+                       passed; --force also removes dirty worktrees and unmerged
+                       branches. Refuses to delete the main checkout.
   wt --help, -h        Show this help.
 
 OUTPUT:
-  The picker and --name print a single worktree path to stdout; --list prints a
-  table to stdout. All UI, progress, and errors go to stderr. A process cannot
-  cd its parent shell, so to actually switch, cd into the printed path, e.g.:
-      cd "$(wt --name ATOM-1234)"
-  or wrap wt in a shell function that cd's into its stdout.
+  The `wt` zsh function (in zsh/functions.zsh) cds into the picked/named path by
+  default. Pass -p/--print (or run `command wt` directly) to print the path to
+  stdout without changing directory. --list prints a table to stdout; --delete
+  prints nothing to stdout. All UI, progress, and errors go to stderr.
 
 REPO RESOLUTION:
   The repo root is resolved from the shared git dir (git rev-parse
@@ -50,9 +62,14 @@ REPO RESOLUTION:
   linked worktree — it always sees the full worktree set.
 
 EXAMPLES:
-  cd "$(wt)"                  # fuzzy-pick, then switch
-  wt --list                  # list all worktrees
-  cd "$(wt --name ATOM-1234)" # switch, creating from origin/main if missing
+  wt                      # fuzzy-pick and cd into worktree
+  wt ATOM-1234            # cd into worktree, creating from origin/main if missing
+  wt main                 # exit worktree back to the main repo root
+  wt -p                   # fuzzy-pick and print path only
+  wt -p ATOM-1234         # print path only (do not cd)
+  wt --list               # list all worktrees
+  wt --delete ATOM-1234   # remove worktree and its local branch
+  wt -df ATOM-1234        # force-remove without confirmation
 EOF
 }
 
@@ -67,6 +84,13 @@ resolve_repo_root() {
   # Absolutize (git may print a relative path from cwd).
   common_dir="$(cd "$common_dir" && pwd)"
   printf '%s\n' "$(dirname "$common_dir")"
+}
+
+# Physical main checkout path so symlinked roots compare and cd consistently.
+main_worktree_root() {
+  local dir
+  dir="$(git -C "$REPO_ROOT" rev-parse --show-toplevel 2>/dev/null || printf '%s' "$REPO_ROOT")"
+  (cd "$dir" && pwd -P)
 }
 
 # list_worktrees — print "branch<TAB>path" for every worktree of REPO_ROOT.
@@ -92,42 +116,230 @@ list_worktrees() {
   )
 }
 
+# Remove a linked worktree and its local branch; prints nothing to stdout.
+delete_worktree() {
+  local force=0 name="" parse_opts=1
+  while [[ $# -gt 0 ]]; do
+    if [[ "$parse_opts" -eq 1 ]]; then
+      case "$1" in
+      --force | -f)
+        force=1
+        shift
+        continue
+        ;;
+      --)
+        parse_opts=0
+        shift
+        continue
+        ;;
+      -*)
+        echo "wt: unknown option for --delete: $1" >&2
+        usage >&2
+        return 1
+        ;;
+      esac
+    fi
+    if [[ -z "$1" ]]; then
+      echo "wt: --delete name cannot be empty" >&2
+      usage >&2
+      return 1
+    fi
+    if [[ -n "$name" ]]; then
+      echo "wt: --delete accepts at most one worktree name (extra: $1)" >&2
+      usage >&2
+      return 1
+    fi
+    name="$1"
+    shift
+  done
+
+  local target_dir
+  target_dir="$(select_worktree "$name")" || return 1
+
+  # Canonicalize both paths so symlinked roots (e.g. macOS /tmp) compare equal.
+  local main_dir target_canon
+  main_dir="$(main_worktree_root)"
+  if [[ -d "$target_dir" ]]; then
+    target_canon="$(cd "$target_dir" && pwd -P)"
+  else
+    target_canon="$target_dir"
+  fi
+  if [[ "$target_canon" == "$main_dir" ]]; then
+    echo "wt: refusing to delete the main checkout: $target_dir" >&2
+    return 1
+  fi
+
+  local branch="" path="" wt_branch="" line
+  while IFS= read -r line; do
+    case "$line" in
+    "worktree "*)
+      path="${line#worktree }"
+      wt_branch=""
+      ;;
+    "branch refs/heads/"*)
+      wt_branch="${line#branch refs/heads/}"
+      ;;
+    "")
+      if [[ "$path" == "$target_dir" ]]; then
+        branch="$wt_branch"
+        break
+      fi
+      path="" wt_branch=""
+      ;;
+    esac
+  done < <(
+    git -C "$REPO_ROOT" worktree list --porcelain
+    printf '\n'
+  )
+
+  if [[ "$force" -eq 0 ]]; then
+    local prompt reply=""
+    if [[ -n "$branch" ]]; then
+      prompt="Delete worktree '$target_dir' and local branch '$branch'? [y/N] "
+    else
+      prompt="Delete worktree '$target_dir' (detached HEAD)? [y/N] "
+    fi
+    printf '%s' "$prompt" >&2
+    read -r reply || true
+    case "$reply" in
+    y | Y) ;;
+    *)
+      echo "Aborted." >&2
+      return 1
+      ;;
+    esac
+  fi
+
+  # Capture cwd before removal because pwd fails once the directory is deleted.
+  local cwd_in_target=0 cwd_canon
+  cwd_canon="$(pwd -P)"
+  if [[ "$cwd_canon" == "$target_canon" || "$cwd_canon" == "$target_canon/"* ]]; then
+    cwd_in_target=1
+  fi
+
+  local -a remove_cmd=(worktree remove)
+  [[ "$force" -eq 1 ]] && remove_cmd+=(--force)
+  git -C "$REPO_ROOT" "${remove_cmd[@]}" -- "$target_dir" >&2 || return 1
+
+  if [[ "$cwd_in_target" -eq 1 ]]; then
+    echo "wt: your shell cwd was inside the removed worktree; run: cd \"$REPO_ROOT\"" >&2
+  fi
+
+  # Skip branch deletion for unborn/orphan branches that have no ref yet.
+  if [[ -n "$branch" ]] && git -C "$REPO_ROOT" show-ref --verify --quiet "refs/heads/$branch"; then
+    local branch_flag="-d"
+    [[ "$force" -eq 1 ]] && branch_flag="-D"
+    git -C "$REPO_ROOT" branch "$branch_flag" -- "$branch" >&2 || return 1
+  fi
+}
+
+open_worktree() {
+  local name="$1" dir
+  if [[ "$name" == "main" ]]; then
+    main_worktree_root
+    return
+  fi
+  if dir="$(resolve_worktree "$name" 2>/dev/null)"; then
+    printf '%s\n' "$dir"
+  else
+    dir="$(create_worktree "$name")" || return 1
+    printf '%s\n' "$dir"
+  fi
+}
+
 main() {
+  case "${1:-}" in
+  -h | --help)
+    help_text
+    return 0
+    ;;
+  esac
+
   REPO_ROOT="$(resolve_repo_root)" || return 1
 
   case "${1:-}" in
   --list | -l)
-    list_worktrees | column -t -s $'\t'
-    ;;
-  --name | -n)
-    local name="${2:-}"
-    [[ -n "$name" ]] || {
-      echo "wt: --name requires a worktree name" >&2
+    if [[ $# -gt 1 ]]; then
+      echo "wt: --list does not accept extra arguments: $2" >&2
       usage >&2
       return 1
-    }
-    # Return the existing worktree when name uniquely matches; else create it.
-    local dir
-    if dir="$(resolve_worktree "$name" 2>/dev/null)"; then
-      printf '%s\n' "$dir"
-    else
-      dir="$(create_worktree "$name")" || return 1
-      printf '%s\n' "$dir"
     fi
+    list_worktrees | column -t -s $'\t'
+    return
     ;;
-  -h | --help)
-    help_text
+  --delete | -d)
+    shift
+    delete_worktree "$@"
+    return
     ;;
-  "")
-    # Interactive picker (fzf via lib), print the chosen path for the shell to cd.
-    pick_worktree
-    ;;
-  *)
-    echo "wt: unknown argument: $1" >&2
-    usage >&2
-    return 1
+  -df | -fd)
+    shift
+    delete_worktree --force "$@"
+    return
     ;;
   esac
+
+  local name="" has_name=0 need_name=0 parse_opts=1
+  while [[ $# -gt 0 ]]; do
+    if [[ "$parse_opts" -eq 1 ]]; then
+      case "$1" in
+      --print | -p)
+        shift
+        continue
+        ;;
+      --name | -n)
+        if [[ $# -lt 2 || -z "$2" ]]; then
+          echo "wt: --name requires a worktree name" >&2
+          usage >&2
+          return 1
+        fi
+        if [[ "$has_name" -eq 1 ]]; then
+          echo "wt: unexpected extra argument: $1" >&2
+          usage >&2
+          return 1
+        fi
+        name="$2"
+        has_name=1
+        shift 2
+        continue
+        ;;
+      --)
+        parse_opts=0
+        need_name=1
+        shift
+        continue
+        ;;
+      -*)
+        echo "wt: unknown argument: $1" >&2
+        usage >&2
+        return 1
+        ;;
+      esac
+    fi
+    if [[ -z "$1" ]]; then
+      echo "wt: worktree name cannot be empty" >&2
+      usage >&2
+      return 1
+    fi
+    if [[ "$has_name" -eq 1 ]]; then
+      echo "wt: unexpected extra argument: $1" >&2
+      usage >&2
+      return 1
+    fi
+    name="$1"
+    has_name=1
+    shift
+  done
+
+  if [[ "$has_name" -eq 1 ]]; then
+    open_worktree "$name"
+  elif [[ "$need_name" -eq 1 ]]; then
+    echo "wt: worktree name cannot be empty" >&2
+    usage >&2
+    return 1
+  else
+    pick_worktree
+  fi
 }
 
 main "$@"
