@@ -82,8 +82,8 @@
   lgl = log --name-status HEAD^..HEAD
 
 	ri = rebase -i
-	rom = rebase origin/master
-	rum = rebase upstream/master
+	rom = "!f() { ref=$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD) || { git remote set-head origin --auto >/dev/null && ref=$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD); } || { echo \"rom: can't resolve origin/HEAD\" >&2; exit 1; }; exec git rebase \"$ref\" \"$@\"; }; f"
+	rum = "!f() { ref=$(git symbolic-ref --quiet --short refs/remotes/upstream/HEAD) || { git remote set-head upstream --auto >/dev/null && ref=$(git symbolic-ref --quiet --short refs/remotes/upstream/HEAD); } || { echo \"rum: can't resolve upstream/HEAD\" >&2; exit 1; }; exec git rebase \"$ref\" \"$@\"; }; f"
 	#ro = rebase --onto
 	rba = rebase --abort
 	rbs = rebase --skip
@@ -134,7 +134,7 @@
 	fom = "!f() { line=$(git ls-remote --symref origin HEAD | grep \"^ref: \"); case \"$line\" in \"ref: refs/heads/\"*) ;; *) echo \"fom: origin has no HEAD\" >&2; exit 1 ;; esac; ref=${line#ref: refs/heads/}; ref=${ref%%[[:space:]]*}; exec git fetch origin \"$ref\" \"$@\"; }; f"
 	fod = fetch origin develop
 	fu = fetch upstream
-	fum = fetch upstream master
+	fum = "!f() { line=$(git ls-remote --symref upstream HEAD | grep \"^ref: \"); case \"$line\" in \"ref: refs/heads/\"*) ;; *) echo \"fum: upstream has no HEAD\" >&2; exit 1 ;; esac; ref=${line#ref: refs/heads/}; ref=${ref%%[[:space:]]*}; exec git fetch upstream \"$ref\" \"$@\"; }; f"
 	fud = fetch upstream develop
 
 	sl = stash list
