@@ -263,6 +263,12 @@ function salt {
   echo $(openssl rand -base64 32)
 }
 
+alias mksecret=salt
+
+function mkkey {
+  LC_ALL=C tr -dc 'A-Z0-9' < /dev/urandom | head -c 20; echo
+}
+
 # Github Copilot CLI Integration
 # Deprecated, opting to test out alias instead
 # ghcp() {
